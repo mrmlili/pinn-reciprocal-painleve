@@ -1,0 +1,182 @@
+% ======================================================================
+% P5-NAMC manuscript patch based on v5 + locally validated v6A paired CSVs
+% Date: 2026-12-31; corrected with v2.1 strict full-precision sign counts
+% Apply to a COPY of `main - FINAL_Q1_v4.tex`.
+% This is a patch/snippet file, not a replacement for the complete manuscript.
+% ======================================================================
+
+% ----------------------------------------------------------------------
+% A. REVISED ABSTRACT (standalone candidate)
+% Replace the current abstract body with this version if it fits the
+% target journal's word limit and the remaining manuscript remains aligned.
+% ----------------------------------------------------------------------
+\begin{abstract}
+Physics-informed neural networks (PINNs) can be sensitive to optimization
+choices when approximating solutions near finite-time singularities.
+We study the initial-value problem
+$y''=y^3$, $y(0)=1$, $y'(0)=0$, whose positive solution blows up at a
+finite time. Four formulations are considered: the direct variable,
+a logarithmic variable, a multiplied reciprocal formulation, and a
+regular reciprocal residual derived using the problem-specific first
+integral. We examine FP32 and FP64 arithmetic, Adam and Adam followed by
+L-BFGS, and five random seeds, with soft or hard initial-condition
+enforcement where applicable. Under the v5 protocol, the FP64
+Adam--L-BFGS median near-pole relative error is $4.81\times10^{-1}$ for
+Direct with hard initial conditions and $2.72\times10^{-4}$ for the
+Multiplied reciprocal formulation with soft initial conditions; this is
+a contrast between two tested configurations, not an isolated estimate
+of the representation effect. A matched 50-run sensitivity study
+jointly changes both L-BFGS stopping tolerances from $10^{-12}$ to
+$10^{-6}$. Near-pole error increases in 39 of 50 paired runs by strict full-precision
+sign comparison, and the post-optimization validation residual increases
+in 40 of 50; 24 runs
+record no more than two L-BFGS iterations. The responses depend on
+formulation, precision, and seed. These results characterize
+protocol-specific optimization sensitivity; they do not identify a
+unique stopping mechanism or establish a general failure result for
+reciprocal parameterizations.
+\end{abstract}
+
+% ----------------------------------------------------------------------
+% B. NEW SECTION 2.5
+% Insert after Section 2.4 (Seed-Variability Trade-off) and before
+% Section 3 (Discussion).
+% ----------------------------------------------------------------------
+\subsection{Sensitivity to Joint L-BFGS Stopping Tolerances}
+\label{sec:tolerance}
+
+The v5 protocol used
+$\texttt{tolerance\_grad}=\texttt{tolerance\_change}=10^{-12}$.
+To assess sensitivity to this optimizer setting, we repeated the same
+50 Adam--L-BFGS configurations with both tolerances changed jointly to
+$10^{-6}$ (v6A), retaining the two precision settings, five seeds, and
+other core training choices. Thus, v6A is a matched comparison with v5
+at the configuration level. Because both stopping tolerances were
+changed simultaneously, their individual effects cannot be separated.
+
+\paragraph{Near-pole error.}
+Across the 50 same-seed pairs, the maximum near-pole relative error
+increased in 39 runs, decreased in 3, and was exactly unchanged in 8.
+These are strict full-precision sign counts computed from raw values
+without rounding or a comparison tolerance; some positive changes are very
+small and should not be interpreted as practically important degradations
+by count alone. Direct Soft FP32 has three increases and two exact
+equalities despite a median paired fold that rounds to 1.00; Direct Soft
+FP64 is exactly unchanged in all five pairs. The median of the five paired error ratios
+$E_{\mathrm{v6A}}/E_{\mathrm{v5}}$ ranged from approximately 1.00 for
+Direct Soft IC to 2.95 for Multiplied FP64. For Direct Hard IC, the
+paired-fold medians were 1.51 (FP32) and 1.33 (FP64); for Log they were
+1.53 (FP32) and 2.71 (FP64); for Multiplied they were 1.22 (FP32) and
+2.95 (FP64); and for Regular they were 1.22 (FP32) and 1.09 (FP64).
+Regular FP64 was heterogeneous across seeds: three errors increased
+and two decreased.
+
+\paragraph{Validation residual and iteration behavior.}
+The post-optimization validation residual increased in 40 of the 50
+pairs (with 2 decreases and 8 exact equalities, using strict
+full-precision comparisons). The pooled median
+number of L-BFGS iterations was 299.5 in v5 and 36 in v6A. In 24 v6A
+runs the recorded iteration count was at most two; these comprise all
+20 Regular/Multiplied runs and four Direct Hard runs. Direct Soft runs
+showed little or no change in their group-level iteration medians,
+whereas Log runs showed reduced iteration counts without reaching the
+at-most-two-iteration category.
+
+The iteration count and closure-call count do not identify the internal
+termination condition. Accordingly, the observed low iteration counts
+are reported as optimizer-behavior diagnostics, not as proof of a
+specific premature-stopping mechanism. The experiment also does not
+identify whether $\texttt{tolerance\_grad}$ or
+$\texttt{tolerance\_change}$ is responsible, since the two values were
+changed together.
+
+\paragraph{Interpretation.}
+The v6A results show that the selected joint L-BFGS tolerance setting is
+an algorithmic sensitivity factor for this PINN experiment, with effects
+that vary by formulation, precision, and seed. The v5 results should
+therefore be read as conditional on the $(10^{-12},10^{-12})$ tolerance
+pair. The sensitivity analysis does not establish a general mechanism
+for failure near singularities, nor does it show that one tolerance pair
+is universally preferable.
+
+% ----------------------------------------------------------------------
+% C. REVISED DISCUSSION PARAGRAPH
+% Replace the former `Why Precision Is Not the Silver Bullet` paragraph.
+% ----------------------------------------------------------------------
+\paragraph{Joint tolerance sensitivity and precision.}
+The v5 results were obtained with the joint L-BFGS tolerance pair
+$(10^{-12},10^{-12})$. The matched v6A experiment changed both entries
+to $(10^{-6},10^{-6})$ and showed that this optimizer setting can
+materially alter the observed training outcome in both FP32 and FP64.
+Near-pole error increased in 39 of 50 same-seed comparisons, while the
+post-optimization validation residual increased in 40. The effect was
+not uniform: the median paired near-pole error ratio was close to one
+for Direct Soft IC, but was 1.33--1.51 for Direct Hard IC, 1.53--2.71
+for Log, 1.22--2.95 for Multiplied, and 1.09--1.22 for Regular.
+Regular FP64 also exhibited mixed seed-wise directions despite a median
+paired fold above one. In 24 runs, v6A recorded no more than two L-BFGS
+iterations, but the available diagnostics do not identify the stopping
+condition; moreover, the two tolerance parameters were varied together.
+These observations make a simple ``structural versus precision''
+dichotomy inadequate for this experiment. Representation, precision,
+initial-condition treatment, optimizer settings, and seed all need to be
+kept explicit when interpreting the measured errors. In particular, the
+Direct-Hard versus Regular-Soft contrast is a comparison of tested
+configurations, not an isolated causal estimate of representation,
+because the initial-condition treatments differ and the Regular residual
+uses the problem-specific first integral.
+
+% ----------------------------------------------------------------------
+% D. REVISED CONCLUSION
+% Replace the existing Conclusion section with this version.
+% ----------------------------------------------------------------------
+\section{Conclusion}
+\label{sec:conclusion}
+
+We compared four PINN formulations for the finite-time blow-up problem
+$y''=y^3$ under a specified set of precision, initial-condition,
+optimizer, and random-seed settings. The v5 matrix provides the baseline
+results for the joint L-BFGS tolerance pair $(10^{-12},10^{-12})$.
+The matched v6A sensitivity study changed both tolerances together to
+$(10^{-6},10^{-6})$ and demonstrated that the measured optimization
+outcomes are sensitive to this joint setting: near-pole error increased
+in 39 of 50 paired runs, the post-optimization validation residual
+increased in 40, and 24 runs recorded no more than two L-BFGS iterations.
+The direction and magnitude of the changes depended on formulation,
+precision, and seed. Since the two tolerances were changed together and
+termination reasons were not recorded, these data do not isolate the
+effect of either tolerance or establish a particular premature-stopping
+mechanism.
+
+The Direct-Hard versus Regular-Soft median error contrast remains of
+order $10^3$ in the tested matrices. This is a descriptive comparison
+between configurations with different initial-condition treatments;
+moreover, the Regular reciprocal residual is first-integral-assisted.
+It should not be interpreted as a controlled estimate of the isolated
+effect of reciprocal representation. The conclusions are therefore
+limited to the tested IVP and protocols. The contribution is an
+empirical characterization of formulation- and optimizer-setting
+sensitivity near a prescribed movable singularity, rather than a proof
+of a universal structural failure mechanism or a general superiority
+claim for reciprocal reparameterizations.
+
+% ----------------------------------------------------------------------
+% E. SOURCE-WIDE CLAIM AUDIT (manual contextual review; no blind replace)
+% ----------------------------------------------------------------------
+% Review every occurrence and revise where unsupported:
+%   `structural failure`
+%   `structural limitation`
+%   `necessary` / `necessity`
+%   `not merely a numerical artifact`
+%   `FP64 does not help because ...`
+%   `premature termination` (unless explicitly qualified as a hypothesis)
+%   `Direct/Regular gap` (state Hard-vs-Soft IC and first-integral caveats)
+%
+% Preferred vocabulary:
+%   `joint L-BFGS stopping-tolerance setting`
+%   `algorithmic sensitivity factor`
+%   `observed iteration behavior`
+%   `protocol-specific sensitivity`
+%   `first-integral-assisted reciprocal residual`
+%
+% END OF PATCH

@@ -1,0 +1,6 @@
+Formulation,Configuration,Median Error
+Direct (Hard IC),FP64 + L-BFGS,4.8105e-01
+Direct (Soft IC),FP64 + L-BFGS,8.1983e-01
+Log-Transform,FP64 + L-BFGS,1.4534e-01
+Multiplied,FP64 + L-BFGS,2.7184e-04
+Regular,FP64 + L-BFGS,3.7540e-04

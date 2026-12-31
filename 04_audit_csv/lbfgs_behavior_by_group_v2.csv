@@ -1,0 +1,11 @@
+config,precision,use_hard_ic,n,v5_iters_min,v5_iters_median,v5_iters_max,v6A_iters_min,v6A_iters_median,v6A_iters_max,v6A_closure_min,v6A_closure_median,v6A_closure_max,n_iters_le2
+direct,fp32,False,5,381,387.0,417,230,379.0,416,353,540.0,626,0
+direct,fp32,True,5,251,391.0,395,2,2.0,285,3,3.0,450,3
+direct,fp64,False,5,408,414.0,426,408,414.0,426,625,626.0,626,0
+direct,fp64,True,5,390,398.0,402,2,109.0,235,3,180.0,375,1
+log,fp32,False,5,218,263.0,349,36,177.0,203,72,295.0,353,0
+log,fp64,False,5,368,383.0,397,79,121.0,153,134,205.0,263,0
+multiplied,fp32,False,5,3,7.0,97,1,1.0,2,3,3.0,4,5
+multiplied,fp64,False,5,70,115.0,171,1,1.0,2,1,3.0,3,5
+regular,fp32,False,5,6,11.0,94,1,1.0,2,1,3.0,4,5
+regular,fp64,False,5,69,100.0,313,1,1.0,1,1,3.0,3,5

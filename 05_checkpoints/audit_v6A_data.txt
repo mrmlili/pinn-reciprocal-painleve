@@ -1,0 +1,20 @@
+P5-NAMC v6A strict paired audit
+========================================================================
+v5 records: 100 (Adam=50, Adam/L-BFGS=50)
+v6A records: 50
+Paired keys: 50; all expected keys matched
+v5 JSON SHA256: bd65a8d8e941be4d2dc1f9d1e0a1c166df7a5600d514b4aa60ea6c8a30fac433
+v6A JSON SHA256: c4e126ce411ac1a88d740f1620a839208fee16ddebf3014f007b225a6c8bf698
+v5 code SHA256: 6f25200a6aa050902abdaa39549bd3680ac8f5f8b8e18c692579ddeb40c841cb
+v6A code SHA256: 422c86b270087de2d390b1ff8f1714a6d44393c3f63f6beaa9246e008a57c2d9
+v6A declared protocol: v6A_joint_tolerance_1e-6_residual_checkpoint_v1
+Near-error strict higher/lower/equal: (39, 3, 8)
+Near-error with 1e-5 relative tie band: higher=38, lower=3, same=9
+Validation-residual strict higher/lower/equal: (40, 2, 8)
+L-BFGS iteration median: v5=299.5, v6A=36.0; v6A <=2: 24/50
+v6A iterations min/max: 1/426
+v6A closure calls median/min/max: 71.0/1/626
+
+Group summary CSV: P5-NAMC_v6A_paired_group_summary.csv
+Per-seed CSV: P5-NAMC_v6A_paired_seed_table.csv
+NOTE: This script verifies bytes and JSON only when run locally on the original files.

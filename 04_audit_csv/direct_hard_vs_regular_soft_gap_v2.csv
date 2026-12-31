@@ -1,0 +1,5 @@
+precision,dataset,direct_hard_median,regular_soft_median,ratio_of_group_medians,comparison_note
+fp32,v5,0.4723829386291207,0.00033374836091952737,1415.386542506558,descriptive; Hard IC vs Soft IC
+fp32,v6A,0.7772151499782641,0.00045525994374937125,1707.1898387927029,descriptive; Hard IC vs Soft IC
+fp64,v5,0.48105420244243874,0.0003754049215549351,1281.4275328354836,descriptive; Hard IC vs Soft IC
+fp64,v6A,0.6390633578654411,0.00041238126728126165,1549.6905620341201,descriptive; Hard IC vs Soft IC

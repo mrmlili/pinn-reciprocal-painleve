@@ -1,0 +1,797 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[hidelinks, pdftex]{hyperref}
+\usepackage[numbers]{natbib}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc}
+\usepackage{float}
+
+\hypersetup{
+  pdftitle={Limits of Reciprocal Reparameterization: Failure Modes of PINNs Near Movable Singularities},
+  pdfauthor={Maryam Jalili},
+}
+
+\pagenumbering{arabic}
+\setcounter{page}{1}
+\renewcommand{\thefootnote}{\fnsymbol{footnote}}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{definition}
+\newtheorem{remark}{Remark}
+
+\begin{document}
+
+\begin{center}
+\LARGE
+\textbf{Limits of Reciprocal Reparameterization:\\
+Failure Modes of PINNs Near Movable Singularities}\\[12pt]
+\small
+\textbf{Maryam Jalili}\\[6pt]
+Department of Mathematics, Ne.C., Islamic Azad University, Neyshabur, Iran\\
+\texttt{mrmjlili@iau.ac.ir}
+\end{center}
+
+\begin{abstract}
+Physics-informed neural networks (PINNs) are increasingly applied to
+ordinary differential equations with movable singularities, yet their
+failure modes in this setting remain poorly understood. We present a
+matched-protocol comparison for the prototype equation \(y''=y^3\) across
+four representations: direct, log-transform, multiplied reciprocal, and
+regular reciprocal. We conduct a rigorous 2$\times$2 matrix of precision
+(FP32/FP64) and optimizer (Adam/Adam+L-BFGS) across 100 runs. Among the
+four formulations tested under the present training protocol, the two
+reciprocal formulations achieve substantially lower median near-pole
+relative errors than the direct and logarithmic formulations
+($\sim 10^{-4}$ vs $\sim 10^{-1}$, over three orders of magnitude).
+This improvement \emph{persists} even when the direct baseline is
+equipped with a hard initial condition and an FP64/L-BFGS optimizer
+(median direct error \(0.48\) vs median reciprocal error
+\(2.7 \times 10^{-4}\)). However, this improvement does not eliminate
+seed-to-seed variability: the reciprocal forms exhibit max-to-min error
+ratios of 12.9$\times$ and 24.4$\times$ across the five tested seeds,
+whereas the higher-error forms (direct, log) have tighter spreads
+(1--3.5$\times$). An independent five-seed ablation (M1) confirms that
+neither the change of variable alone nor the residual reweighting alone
+reproduces the improvement; only their combination does. A separate
+tolerance sensitivity analysis (v6A) shows that the L-BFGS tolerance is
+a material factor: changing from $(10^{-12},10^{-12})$ to
+$(10^{-6},10^{-6})$ causes 24/50 runs to stop at $\leq 2$ iterations,
+degrades error in 39/50 runs (78\%), and increases validation residual
+in 40/50 runs (80\%), in both FP32 and FP64, while the
+Direct-vs-Regular ordering is preserved. We conclude that, among the
+four formulations tested, the reciprocal representations provide
+substantial median accuracy gains but do not eliminate seed-level
+variability, and that representation, precision, tolerance, and seed
+interact.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Physics-informed neural networks (PINNs) have become a standard tool
+for solving forward and inverse problems governed by differential equations
+\cite{Raissi2019,Karniadakis2021,Cuomo2022}. However, as PINN applications
+extend to increasingly demanding regimes---blow-up in nonlinear wave
+equations, singularity formation in fluid dynamics, and accretion problems
+in cosmology---the network must approximate solutions that diverge within
+the computational domain. In such settings, the network either fails to
+converge, or it converges to a solution whose error is largest exactly
+where accuracy is most needed.
+
+Movable singularities---poles whose location depends on the initial
+data---are the canonical analytical model for this difficulty. They arise
+naturally in second-order nonlinear ODEs of the form \(y''=F(t,y)\), and
+they are the defining feature of the six Painlev\'e transcendents
+\cite{Ince1956,Gromak2002,Conte2008,Clarkson2003}. Prior work on PINN
+failure modes has largely focused on PDEs with bounded solutions.
+\citet{Krishnapriyan2021} identified ill-conditioning of the composite
+loss, \citet{Wang2024Causal} showed that violation of temporal causality
+leads to training failures, and \citet{FP64NeurIPS2025} observed that a
+substantial fraction of PINN failures may be precision-induced stalls
+and identified the L-BFGS stopping criterion as a factor. These studies
+do not specifically isolate the combined effects of a movable pole,
+reciprocal residual weighting, and finite-precision optimization in the
+prototype examined here.
+
+A natural strategy for singular problems is to change variables so that
+the residual stays bounded. \citet{Cayuso2025} analyzed a rapidity-type
+substitution, while \citet{Abramov2012} used \(u=1/y\) as an auxiliary
+variable. What remains an open question is whether such a reparameterization
+is \emph{sufficient} for reliable PINN training, or whether failure modes
+persist even when the residual is bounded by construction.
+
+This paper addresses that question directly. We compare four
+representations---direct, log-transform (\(\theta = \log y\)),
+multiplied reciprocal (\(2(w')^2 - ww'' = 1\)), and regular reciprocal
+(\(w'' = -w^3\))---on a prototype equation (\(y''=y^3\), Jacobi-elliptic
+solution, known pole \(t^*\approx 1.854\)). Our main contributions are:
+\begin{enumerate}
+\item A rigorous 2$\times$2 matrix of precision (FP32/FP64) and optimizer
+  (Adam/L-BFGS) across 100 runs, isolating representation effects from
+  precision and optimizer effects.
+\item An independent five-seed ablation (M1) that isolates the effect
+  of the output representation from the residual weighting. Transformation
+  alone and reweighting alone each fail; only their combination reproduces
+  the reciprocal improvement.
+\item A seed-variability analysis: among the four formulations tested,
+  the reciprocal forms achieve the lowest median near-pole error but
+  exhibit the highest five-seed spread (12.9--24.4$\times$, vs
+  1--3.5$\times$ for the higher-error forms).
+\item A tolerance sensitivity analysis (v6A): changing the joint L-BFGS
+  tolerance from $(10^{-12},10^{-12})$ to $(10^{-6},10^{-6})$ causes
+  early stopping in 24/50 runs and degrades error in 39/50 runs (78\%)
+  in both FP32 and FP64, while the Direct-vs-Regular ordering is
+  preserved.
+\end{enumerate}
+
+\section{Mathematical Formulation}
+\label{sec:math}
+
+For the prototype equation \(y''=y^3\) with \(y(0)=1, y'(0)=0\), the
+first integral is \((y')^2 = \frac{1}{2}(y^4 - 1)\). The exact blow-up
+time is known in closed form:
+\begin{equation}
+t^* = \frac{\Gamma(1/4)^2}{4\sqrt{\pi}} \approx 1.8540746773013719.
+\end{equation}
+The reciprocal variable \(w = 1/y\) satisfies \(2(w')^2 - ww'' = 1\).
+For the log-transform \(\theta = \log y\), the equation becomes:
+\begin{equation}
+\theta'' + (\theta')^2 = e^{2\theta}.
+\end{equation}
+Using the first integral specific to the initial condition
+\(y(0)=1, y'(0)=0\), the reciprocal equation can be written in the
+regular form:
+\begin{equation}
+w'' = -w^3.
+\label{eq:regular}
+\end{equation}
+This regularising transformation aligns with canonical approaches in the
+Painlev\'e literature \cite{Kecker2022}. We note that
+Eq.~\eqref{eq:regular} exploits the first integral specific to the
+initial condition and is therefore not a pure reparameterization:
+comparisons involving the regular form measure the combined effect of
+reparameterization and first-integral information, and should not be
+attributed to reparameterization alone. We therefore refer to the regular
+form as a \emph{first-integral-assisted formulation}. For the standard
+Painlev\'e-II equation, the particular first-integral reduction used to
+obtain \(w''=-w^3\) in the prototype is unavailable; only the multiplied
+form is accessible, and it retains a degeneracy at \(w=0\) within the
+formulation considered here.
+
+\section{Methodology}
+\label{sec:method}
+
+This section details the experimental setup. We first describe the
+prototype problem and reference solution, then the network architecture,
+collocation strategy, loss function, and the 2$\times$2 experimental
+matrix. We close with the evaluation metrics and reproducibility protocol.
+
+\subsection{Prototype Problem and Reference Solution}
+\label{sec:reference}
+
+We study the prototype equation \(y''=y^3\) with initial conditions
+\(y(0)=1\), \(y'(0)=0\). The exact blow-up time is
+\(t^* = \Gamma(1/4)^2/(4\sqrt{\pi}) \approx 1.8540746773\). Reference
+solutions are computed with \texttt{scipy.integrate.solve\_ivp} using the
+DOP853 adaptive integrator with \(\mathrm{rtol}=\mathrm{atol}=10^{-12}\).
+The blow-up time \(t^*\) is located by event detection: integration
+terminates at the first \(t>0\) where \(y(t)-10^{6}=0\) (terminal event,
+direction \(+1\)). This numerical value differs from the analytical
+\(t^*\) by \(\approx 1.4\times10^{-6}\), which is negligible at the
+\(10^{-2}\) error scale reported below. All training and evaluation
+occurs on \([0, 0.95\,t^*]\), where the reference solution reaches
+\(y(0.95\,t^*)\approx 15.3\).
+
+\subsection{Network Architecture}
+\label{sec:network}
+
+Every configuration uses the same feedforward network: three hidden
+layers of width 64 with \(\tanh\) activations, taking a scalar \(t\) as
+input and producing a scalar output (either \(y_\phi\) or \(w_\phi\),
+depending on the formulation). As shown in Fig.~\ref{fig:arch}, the
+output is interpreted directly as \(y_\phi(t)\) for the direct
+formulation, or as \(w_\phi(t)\) for the reciprocal formulations, with
+\(y_\phi = 1/w_\phi\) recovered for evaluation. For the log-transform,
+the network output is \(\theta_\phi(t)\), and \(y_\phi = e^{\theta_\phi}\).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=1.4cm and 1.0cm,
+    box/.style={rectangle, draw=black, thick, minimum width=2.3cm, minimum height=0.9cm, align=center, rounded corners=3pt, font=\small},
+    arrow/.style={-{Latex[length=2mm]}, thick}
+]
+    \node[box, fill=gray!20] (input) {Input \(t\)};
+    \node[box, fill=blue!20, right=of input] (mlp) {MLP\\(3$\times$64, \(\tanh\))};
+    \node[box, fill=red!20, above right=0.6cm and 1.2cm of mlp] (direct) {Direct\\\(y_\phi(t)\)};
+    \node[box, fill=green!20, below right=0.6cm and 1.2cm of mlp] (reciprocal) {Reciprocal\\\(w_\phi(t)\)};
+    \node[box, fill=orange!20, right=1.2cm of direct] (res_y) {Residual \(R_y\)};
+    \node[box, fill=orange!20, right=1.2cm of reciprocal] (res_w) {Residual \(R_w\)};
+    \draw[arrow] (input) -- (mlp);
+    \draw[arrow] (mlp.east) -- ++(0.3,0) |- (direct.west);
+    \draw[arrow] (mlp.east) -- ++(0.3,0) |- (reciprocal.west);
+    \draw[arrow] (direct) -- (res_y);
+    \draw[arrow] (reciprocal) -- (res_w);
+    \draw[arrow, dashed, red] (reciprocal.north) -- node[right, text=red, font=\scriptsize] {\(y=1/w\)} (direct.south);
+\end{tikzpicture}
+\caption{Schematic of the PINN architecture and reparameterization pathways.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Collocation Strategy}
+\label{sec:collocation}
+
+Collocation points are drawn from a mixture of three distributions on
+\([0, 0.95\,t^*]\):
+\begin{itemize}
+\item \(1/3\) uniform on \([0, T_{\max}]\),
+\item \(1/3\) quadratic clustering \(t = T_{\max}(1-(1-u)^2)\),
+\item \(1/3\) quartic clustering \(t = T_{\max}(1-(1-u)^4)\),
+\end{itemize}
+where \(u\sim U(0,1)\) and \(T_{\max}=0.95\,t^*\). This mixture
+concentrates points near the pole without abandoning coverage of the
+far field. We use \(N_{\mathrm{train}}=1000\) training points (full
+batch) and \(N_{\mathrm{val}}=300\) held-out validation points drawn
+from the same mixture with an offset seed. Collocation points are
+created with \texttt{requires\_grad\_(True)} to enable automatic
+differentiation through the ODE residual.
+
+\subsection{Loss Function}
+\label{sec:loss}
+
+Training minimizes
+\begin{equation}
+\mathcal{L} = \|R\|^2 + \lambda_{\mathrm{ic}}\,\mathcal{L}_{\mathrm{ic}},
+\end{equation}
+where \(\|R\|^2\) is the mean squared residual over the \(N_{\mathrm{train}}\)
+collocation points, \(\mathcal{L}_{\mathrm{ic}}\) is the initial-condition
+penalty, and \(\lambda_{\mathrm{ic}}=10\) is fixed throughout. The IC penalty
+is
+\begin{equation}
+\mathcal{L}_{\mathrm{ic}} = (y_\phi(0)-y_0)^2 + (y'_\phi(0)-y'_0)^2
+\end{equation}
+in the formulation's output space: \((w_\phi(0)-1)^2 + (w'_\phi(0))^2\)
+for reciprocal forms, \((\theta_\phi(0))^2 + (\theta'_\phi(0))^2\) for
+the log-transform, and \((y_\phi(0)-1)^2 + (y'_\phi(0))^2\) for direct.
+The residual \(R\) depends on the formulation:
+\begin{align}
+R_{\mathrm{direct}} &= y_\phi'' - y_\phi^3, \\
+R_{\mathrm{log}} &= \theta_\phi'' + (\theta'_\phi)^2 - e^{2\theta_\phi}, \\
+R_{\mathrm{mult}} &= 2(w'_\phi)^2 - w_\phi w_\phi'' - 1, \\
+R_{\mathrm{reg}} &= w_\phi'' + w_\phi^3.
+\end{align}
+The regular form uses the first integral to eliminate the degeneracy at
+\(w=0\); it is only available when the ODE admits a first integral of
+the form used here, i.e., for the prototype but not for Painlev\'e~II.
+
+\subsection{Hard Initial Condition (Hard IC)}
+\label{sec:hard-ic}
+
+For the Direct formulation, we also test a Hard IC parameterization
+where the network output is transformed as
+\begin{equation}
+y_\phi(t) = 1 + t^2\,\mathcal{N}(t),
+\end{equation}
+with \(\mathcal{N}(t)\) the raw network output. This guarantees
+\(y_\phi(0)=1\) and \(y'_\phi(0)=0\) exactly, independent of training.
+When Hard IC is active, the IC penalty \(\mathcal{L}_{\mathrm{ic}}\) is
+omitted (it is identically zero), so the loss reduces to \(\|R\|^2\).
+This one-sided Hard-IC ablation tests whether exact initial-condition
+enforcement improves the direct formulation. Since the reciprocal and
+log formulations were not evaluated under the corresponding Hard-IC
+parameterizations, this experiment does not constitute a symmetric
+comparison of hard- versus soft-constraint enforcement.
+
+\subsection{The 2$\times$2 Experimental Matrix}
+\label{sec:matrix}
+
+We conduct a 100-run matrix across:
+\begin{itemize}
+\item \textbf{Formulations (4):} direct, log-transform, multiplied
+  reciprocal, regular reciprocal.
+\item \textbf{Precision (2):} FP32, FP64.
+\item \textbf{Optimizer (2):} Adam-only (30{,}000 epochs), or
+  Adam (10{,}000 epochs) followed by L-BFGS (500 iterations).
+\item \textbf{Seeds (5):} \(\{42, 7, 123, 2024, 999\}\).
+\end{itemize}
+The Direct formulation is additionally tested with Hard IC (a third
+factor, applied only to Direct), adding 20 runs. The total is
+\(4\times2\times2\times5 + 1\times2\times2\times5 = 80 + 20 = 100\)
+runs.
+
+The Adam phase uses \(\mathrm{lr}=10^{-3}\) with no learning-rate
+schedule. The L-BFGS phase uses \texttt{max\_iter=500},
+\(\texttt{tolerance\_grad}=\texttt{tolerance\_change}=10^{-12}\),
+\(\texttt{history\_size}=100\), and strong Wolfe line search. Both
+phases use full batch. We note that the FP32/L-BFGS tolerance
+(\(10^{-12}\)) is below FP32 unit roundoff
+(\(\approx 1.2\times10^{-7}\)); the implications of this are tested in
+Section~\ref{sec:tolerance} and discussed in Section~\ref{sec:discussion}.
+
+\subsection{Checkpointing and Best-Model Selection}
+\label{sec:checkpointing}
+
+During the Adam phase, validation is performed every 1000 epochs on the
+300 held-out points. The model with the lowest validation residual is
+saved as the Adam checkpoint. For \texttt{adam\_lbfgs} runs, the best
+Adam checkpoint is restored and then refined with L-BFGS; the
+\emph{post-L-BFGS} model is used for final evaluation. All reported
+\texttt{near\_pole\_rel\_err} and \texttt{val\_residual} values in
+Tables~\ref{tab:matrix}, \ref{tab:m1}, and~\ref{tab:tolerance} refer to
+this final model (post-Adam for \texttt{adam}-only runs, post-L-BFGS for
+\texttt{adam\_lbfgs} runs).
+
+\subsection{Evaluation Metrics}
+\label{sec:metrics}
+
+Let \(y_{\mathrm{ref}}(t)\) be the DOP853 reference solution at a grid
+of 2001 points on \([0, 0.95\,t^*]\). The relative error at time \(t\) is
+\begin{equation}
+E_{\mathrm{rel}}(t) = \frac{|y_\phi(t) - y_{\mathrm{ref}}(t)|}{|y_{\mathrm{ref}}(t)|}.
+\end{equation}
+We report \(E_{\mathrm{rel,near}} = \max_{t\ge 0.5\,t^*} E_{\mathrm{rel}}(t)\)
+and \(E_{\mathrm{rel,far}} = \max_{t< 0.5\,t^*} E_{\mathrm{rel}}(t)\).
+The primary metric is \(E_{\mathrm{rel,near}}\); we use \(E_{\mathrm{rel,far}}\)
+only as a sanity check. For reciprocal forms, \(w_\phi\) is clamped at
+\(10^{-8}\) during evaluation to avoid division by zero; the fraction of
+clamped points and the minimum \(w_\phi\) are recorded in the output
+JSON for every run (all runs reported here have \texttt{frac\_w\_nonpositive = 0}).
+
+\subsection{Reproducibility and Hardware}
+\label{sec:hardware}
+
+All experiments were run on a Windows~10 workstation with an Intel
+Core~i7 (8 cores, 8~GB RAM), Python~3.14, PyTorch~2.13 (CPU only),
+NumPy~2.5.1, SciPy~1.18, and Matplotlib~3.11. Each run sets
+\texttt{torch.manual\_seed(seed)} and \texttt{np.random.seed(seed)}
+before constructing the network and collocation points. The
+\texttt{adam\_lbfgs} runs are deterministic given the seed; the
+\texttt{near\_pole\_rel\_err} values in v5 match v4 to 16 decimal digits
+for all 50 re-run configurations, confirming bit-level reproducibility.
+The full JSON output (100 records in v5 + 50 records in v6A) and the
+exact code are available in the repository.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{The 2$\times$2 Matrix and Hard IC}
+Table~\ref{tab:matrix} summarizes the five-seed statistics for each
+formulation under FP64 + L-BFGS (with tolerance \(10^{-12}\)). We report
+Median, Min, Max, and Spread (Max/Min) to expose both central tendency
+and reliability.
+
+\begin{table}[htbp]
+\centering
+\caption{Five-seed statistics for each formulation under FP64 + L-BFGS
+(tolerance \(10^{-12}\)). Spread = Max/Min within the five seeds. The
+direct formulation is tested with both Soft IC and Hard IC; other
+formulations use Soft IC.}
+\label{tab:matrix}
+\begin{tabular}{lccccc}
+\toprule
+Formulation & IC & Median & Min & Max & Spread \\
+\midrule
+Direct (Soft) & Soft & \(8.20\times 10^{-1}\) & \(7.95\times 10^{-1}\) & \(8.33\times 10^{-1}\) & \(1.05\times\) \\
+Direct (Hard) & Hard & \(\mathbf{4.81\times 10^{-1}}\) & \(3.96\times 10^{-1}\) & \(5.23\times 10^{-1}\) & \(1.3\times\) \\
+Log-Transform & Soft & \(1.45\times 10^{-1}\) & \(6.68\times 10^{-2}\) & \(2.32\times 10^{-1}\) & \(3.5\times\) \\
+Multiplied & Soft & \(\mathbf{2.72\times 10^{-4}}\) & \(4.76\times 10^{-5}\) & \(6.13\times 10^{-4}\) & \(\mathbf{12.9\times}\) \\
+Regular & Soft & \(3.75\times 10^{-4}\) & \(3.56\times 10^{-5}\) & \(8.68\times 10^{-4}\) & \(\mathbf{24.4\times}\) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As shown in Table~\ref{tab:matrix}, the Hard IC improves the direct
+baseline from \(0.82\) to \(0.48\), but the reciprocal forms remain
+\emph{over three orders of magnitude} more accurate. We note that the
+regular form utilizes the first integral of the ODE, whereas the direct
+and log forms do not; this information advantage contributes to the
+accuracy gap. Figure~\ref{fig:comparison} visualizes this gap.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_comparison.pdf}
+\caption{Comparison of five-seed distributions under FP64 + L-BFGS
+(tolerance \(10^{-12}\)). The reciprocal forms achieve a median error
+over three orders of magnitude lower than the fully optimized direct
+baseline (Hard IC).}
+\label{fig:comparison}
+\end{figure}
+
+\subsection{The M1 Ablation: Separating Transformation from Reweighting}
+\label{sec:m1-ablation}
+
+To verify that the reciprocal improvement is not an artifact of residual
+scaling alone, we conducted an independent five-seed ablation (M1) on
+the prototype equation. This ablation uses a separate protocol (four
+hidden layers of width 64, 2000 collocation points, Adam with a
+ReduceLROnPlateau scheduler, FP32) and is therefore reported as a
+self-contained experiment rather than as part of the main matrix.
+
+\begin{table}[htbp]
+\centering
+\caption{M1 ablation: five-seed statistics for each configuration
+(separate protocol; FP32 with ReduceLROnPlateau). Spread = Max/Min.
+Configs A--E isolate the effect of output representation and residual
+weighting.}
+\label{tab:m1}
+\begin{tabular}{cccccc}
+\toprule
+Config & Output & Loss & Median & Spread \\
+\midrule
+A & \(y\) & \(R_y\) & \(7.53\times 10^{-1}\) & \(1.13\times\) \\
+B & \(y\) & \(w^3 R_y\) & \(9.56\times 10^{-1}\) & \(3.07\times\) \\
+C & \(w\) & \(R_w = w^3 R_y\) & \(\mathbf{2.92\times 10^{-4}}\) & \(\mathbf{460.7\times}\) \\
+D & \(w\) & \(R_w/w^3 = R_y\) & \(8.21\times 10^{-1}\) & \(1.44\times\) \\
+E & \(y\) & \(R_y/(1+|y|^3)\) & \(2.91\times 10^{-1}\) & \(1.63\times\) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Config D (transformation alone, with the original residual) does not
+improve over the direct baseline A ($0.82$ vs $0.75$); the change of
+variable alone therefore does not account for the improvement. Config B
+(reweighting alone, with the original output) is worse than A. Only
+config C (combined transformation and reweighting) achieves the
+three-order reduction. Config E shows that an alternative normalization
+provides a partial gain ($0.29$), confirming that the precise form of
+the weighting also matters. These results indicate that the reported
+reciprocal advantage requires \emph{both} the change of variable and
+the corresponding residual scaling, and is not an artifact of residual
+magnitude alone.
+
+\subsection{The Seed-Variability Trade-off}
+\label{sec:seed-variability}
+
+A key observation from our 100-run matrix is that the forms with the
+\emph{lowest} median error (Regular, Multiplied) exhibit the
+\emph{highest} seed-level spread. Table~\ref{tab:matrix} shows that
+the Regular form has a 24.4$\times$ spread between its best seed
+($3.56\times10^{-5}$) and its worst seed ($8.68\times10^{-4}$), while
+the Direct Soft IC baseline---which has the highest median error---has
+only a 1.05$\times$ spread. Quantitatively, the Spearman rank
+correlation between median error and seed spread across the five
+configurations is $\rho = -0.9$ ($p \approx 0.08$, $n = 5$). While the
+small sample size does not permit formal significance, this strong
+negative rank correlation supports the inverse relationship observed in
+Table~\ref{tab:matrix}. Figure~\ref{fig:seed-spread} visualizes this
+trade-off.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_seed_spread.pdf}
+\caption{Seed-level spread across formulations under FP64 + L-BFGS
+(tolerance \(10^{-12}\)). Left: Direct Soft IC vs Hard IC. Right:
+Reciprocal and log forms show 12--24$\times$ spread, while higher-error
+forms have tighter distributions. The horizontal lines indicate medians.}
+\label{fig:seed-spread}
+\end{figure}
+
+Within the tested benchmark, the reciprocal forms achieve the lowest
+median near-pole error among the four formulations tested, but they
+also exhibit the highest five-seed spread (12.9--24.4$\times$). No
+formulation tested simultaneously combines the lowest median error
+with a narrow five-seed range; the Reciprocal forms exhibit
+12.9--24.4$\times$ spread, while the Direct and Log forms exhibit
+1.05--3.5$\times$.
+
+\subsection{The Precision Effect}
+Figure~\ref{fig:precision} shows the effect of precision on the direct
+and regular formulations. Upgrading from FP32 to FP64 does not close
+the gap between the direct and reciprocal forms.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_precision_effect.pdf}
+\caption{Effect of precision (FP32 vs FP64) on the direct and regular
+formulations, with Adam+L-BFGS, tolerance \(10^{-12}\), and Soft IC.}
+\label{fig:precision}
+\end{figure}
+
+\subsection{Tolerance Sensitivity}
+\label{sec:tolerance}
+
+The v5 protocol used \(\texttt{tolerance\_grad} = \texttt{tolerance\_change} = 10^{-12}\).
+Because \(10^{-12}\) is smaller than FP32 unit roundoff
+(\(\approx 1.2\times10^{-7}\)), a natural question is whether this
+tolerance is unattainable in FP32 and causes early L-BFGS stopping. We
+tested this in the v6A experiment: all 50 Adam+L-BFGS configurations
+were re-run with the joint tolerance changed to \((10^{-6}, 10^{-6})\)
+in both precisions. Table~\ref{tab:tolerance} summarizes the paired
+comparison (same seed, v5 vs v6A).
+
+\begin{table}[htbp]
+\centering
+\caption{Tolerance sensitivity: paired comparison of v5 (tolerance
+\(10^{-12}\)) and v6A (tolerance \(10^{-6}\)). Fold = median per-seed
+ratio (v6A error / v5 error). Iters = median L-BFGS iteration count
+(v5$\to$v6A). W/B/E = Worse / Better / Equal count of v6A vs v5
+near-pole error (strict comparison, no threshold; full floating-point
+precision). \(n_{\leq 2}\) = number of seeds (out of 5) for which v6A
+L-BFGS stopped at $\leq 2$ iterations.}
+\label{tab:tolerance}
+{\small
+\begin{tabular}{lcccccc}
+\toprule
+Formulation & v5 & v6A & Fold & Iters & W/B/E & \(n_{\leq 2}\) \\
+\midrule
+\multicolumn{7}{l}{\textit{FP32}} \\
+Direct Soft & \(8.00\times10^{-1}\) & \(8.00\times10^{-1}\) & 1.00 & \(387\to379\) & 3/0/2 & 0/5 \\
+Direct Hard & \(4.72\times10^{-1}\) & \(7.77\times10^{-1}\) & 1.51 & \(391\to2\) & 4/0/1 & 3/5 \\
+Log & \(1.94\times10^{-1}\) & \(2.85\times10^{-1}\) & 1.53 & \(263\to177\) & 5/0/0 & 0/5 \\
+Multiplied & \(7.86\times10^{-4}\) & \(1.39\times10^{-3}\) & 1.22 & \(7\to1\) & 5/0/0 & 5/5 \\
+Regular & \(3.34\times10^{-4}\) & \(4.55\times10^{-4}\) & 1.22 & \(11\to1\) & 4/1/0 & 5/5 \\
+\midrule
+\multicolumn{7}{l}{\textit{FP64}} \\
+Direct Soft & \(8.20\times10^{-1}\) & \(8.20\times10^{-1}\) & 1.00 & \(414\to414\) & 0/0/5 & 0/5 \\
+Direct Hard & \(4.81\times10^{-1}\) & \(6.39\times10^{-1}\) & 1.33 & \(398\to109\) & 5/0/0 & 1/5 \\
+Log & \(1.45\times10^{-1}\) & \(4.17\times10^{-1}\) & 2.71 & \(383\to121\) & 5/0/0 & 0/5 \\
+Multiplied & \(2.72\times10^{-4}\) & \(1.14\times10^{-3}\) & 2.95 & \(115\to1\) & 5/0/0 & 5/5 \\
+Regular & \(3.75\times10^{-4}\) & \(4.12\times10^{-4}\) & 1.09 & \(100\to1\) & 3/2/0 & 5/5 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\textbf{Result: tolerance matters, in the opposite direction.}
+With the looser tolerance, L-BFGS stops much earlier: median per-group
+iteration counts drop from the hundreds to $\sim 1$--$200$, and 24 of 50
+runs terminate at $\leq 2$ iterations. Most errors degrade: 39 of 50
+runs show a strictly larger near-pole error in v6A than in v5 (78\%),
+with 3 runs improving and 8 unchanged; 40 of 50 runs show a strictly
+larger validation residual in v6A than in v5 (80\%). The largest
+degradation is in FP64 Log (median fold $2.71\times$) and FP64
+Multiplied (median fold $2.95\times$). FP32 Direct Soft IC is partially
+insensitive: 3 of 5 seeds show small increases and 2 are unchanged.
+Figure~\ref{fig:tolerance} visualizes the paired per-seed comparison.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_tolerance_sensitivity.pdf}
+\caption{Paired comparison of v5 (tolerance $10^{-12}$) and v6A
+(tolerance $10^{-6}$) per seed, for FP32 (left) and FP64 (right). Lines
+connect the v5 and v6A errors for the same seed. Most lines slope
+upward, indicating degradation under looser tolerance.}
+\label{fig:tolerance}
+\end{figure}
+
+\textbf{Implication: $10^{-12}$ is not an unattainable tolerance in
+FP32.} Loosening tolerance degrades performance rather than improving it.
+The concern that FP32 with $10^{-12}$ causes early L-BFGS stopping is
+not supported by our data. The Direct-vs-Regular comparison is preserved
+under both tolerances: $1415\times \to 1707\times$ in FP32,
+$1281\times \to 1550\times$ in FP64. We emphasize that this comparison
+is between two tested configurations---Direct with Hard IC and Regular
+with Soft IC---and is not a pure ``representation effect''; the two
+configurations differ in both output representation and
+initial-condition enforcement.
+
+\textbf{Seed sensitivity amplifies.} The best v5 seed (Regular FP64,
+seed 2024, $3.56\times10^{-5}$) becomes the worst v6A seed
+($4.22\times10^{-4}$, $11.86\times$ worse). The excellent v5 result
+depends on the tighter tolerance and is not reproduced at $10^{-6}$.
+
+\textbf{Limitations.} This is a sensitivity analysis for one joint
+tolerance change; both $\texttt{tolerance\_grad}$ and
+$\texttt{tolerance\_change}$ change together, so their independent
+effects are not separated. With $n=5$ per group the result is
+exploratory. The experiment does not establish a general ``structural
+failure'' mechanism, nor does it exclude the possibility that other
+tolerance settings could further improve FP32/FP64 results.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Summary of findings.}
+We have examined four representations of the prototype equation
+\(y'' = y^3\) under a 2$\times$2 matrix of precision and optimizer
+settings, an independent M1 ablation, and a tolerance sensitivity
+analysis (v6A). The reciprocal representations achieve substantially
+lower median near-pole errors than the direct and logarithmic
+formulations under both tolerance settings. The Direct-vs-Regular
+comparison is preserved qualitatively ($\sim 10^{3}\times$ under both
+tolerances), but the absolute error values are sensitive to tolerance,
+precision, and seed.
+
+\paragraph{Multi-Factor Sensitivity, not a Simple Binary.}
+Our 2$\times$2 matrix, M1 ablation, and tolerance sensitivity analysis
+jointly show that representation, precision, tolerance, and seed all
+interact. Loosening the joint L-BFGS tolerance from
+\((10^{-12},10^{-12})\) to \((10^{-6},10^{-6})\) causes early stopping
+in 24/50 runs, degrades error in 39/50 runs (78\%), and increases
+validation residual in 40/50 runs (80\%), in both FP32 and FP64. The
+Direct-vs-Regular comparison (Direct Hard IC vs Regular Soft IC) is
+preserved qualitatively under both tolerances (\(\sim 10^{3}\times\)
+gap), but the exact gap and the per-seed distribution depend on
+tolerance. We therefore describe the failure as multi-factor:
+representation, precision, tolerance, and seed all matter, and no single
+binary explanation (``structural'' or ``precision'') is sufficient. The
+tolerance is an algorithmic hyperparameter deliberately varied in v6A,
+not a confound in the strict sense; nevertheless, its effect on the
+observed errors is large enough that any claim about ``structural''
+failure must be qualified.
+
+\paragraph{The Seed-Variability Trade-off.}
+While reciprocal forms deliver the three-order median improvement, our
+seed-level analysis shows that they do not eliminate seed-to-seed
+variability. The median error of the Regular form is
+\(3.75\times10^{-4}\), but the five seeds span \(3.56\times10^{-5}\) to
+\(8.68\times10^{-4}\) (a 24$\times$ range). The forms with the
+\emph{lowest} median error (Regular, Multiplied) have the
+\emph{highest} seed variability (12--24$\times$), whereas the
+higher-error forms (Direct, Log) have tighter spreads (1--3.5$\times$).
+The Spearman rank correlation across the five configurations is
+$\rho = -0.9$ ($p \approx 0.08$, $n = 5$), which is descriptive but
+not conclusive given the small sample size. These observations indicate
+that reliable training near movable singularities requires both a
+well-behaved reparameterization \emph{and} a mechanism to control
+seed-level variability, which remains an open problem.
+
+\paragraph{The Regular Form as First-Integral-Assisted.}
+A subtle but important limitation is that the regular form
+\(w'' = -w^3\) exploits the first integral of the ODE, which is
+available for the prototype equation (\(y''=y^3\)) but not for the
+standard Painlev\'e~II, which has no first integral of the autonomous
+energy type used here. For Painlev\'e~II, only the multiplied form is
+accessible, and it retains a degeneracy at \(w=0\). Thus, for the
+broader class of Painlev\'e equations, the analytical advantage of the
+regular form may not be available. We therefore refer to the regular
+form as a \emph{first-integral-assisted formulation}; comparisons
+involving it should not be attributed to reparameterization alone.
+
+\paragraph{Limitations and Future Work.}
+We restrict attention to a prototype with a known closed-form solution;
+extension to Painlev\'e~II is left for future work. All experiments use
+the known pole location \(t^*\) to construct the collocation grid. This
+design tests the representational capacity of the formulations given
+access to \(t^*\), not the automatic discovery of movable poles. The
+IC weight \(\lambda_{\mathrm{ic}} = 10\) was fixed throughout; a
+systematic sensitivity analysis of \(\lambda_{\mathrm{ic}}\) was not
+performed and is left for future work. The M1 ablation uses a separate
+protocol (four hidden layers, 2000 collocation points,
+ReduceLROnPlateau) and is reported as an independent experiment rather
+than merged into the main matrix. The v6A tolerance sensitivity
+analysis changes both \(\texttt{tolerance\_grad}\) and
+\(\texttt{tolerance\_change}\) jointly; the independent effects of the
+two parameters are not separated. With \(n=5\) per group, all
+per-formulation results are exploratory, not inferential. Future work
+could explore (i) pole-aware architectures that learn \(t^*\) as an
+explicit parameter, (ii) mechanisms to reduce seed-level variability
+(e.g., ensembling, variance-aware loss), (iii) extension to
+Painlev\'e~II where the regular form is unavailable, and (iv) a
+systematic sweep of L-BFGS tolerance values separating
+\(\texttt{tolerance\_grad}\) from \(\texttt{tolerance\_change}\).
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have shown that reciprocal reparameterization delivers an over
+three-order median improvement relative to the direct formulation, even
+when the direct baseline is equipped with a hard initial condition and
+an FP64/L-BFGS optimizer. The Direct-vs-Regular ordering is preserved
+under both tolerance settings. However, the absolute error values
+depend on tolerance, precision, and seed: a separate tolerance
+sensitivity analysis (v6A) shows that loosening the joint L-BFGS
+tolerance from \((10^{-12},10^{-12})\) to \((10^{-6},10^{-6})\) causes
+early stopping in 24/50 runs and degrades error in 39/50 runs (78\%) in
+both FP32 and FP64, while the \(\sim 10^{3}\times\) gap is preserved.
+The best v5 seed (Regular FP64, \(3.56\times10^{-5}\)) is not reproduced
+at looser tolerance (\(4.22\times10^{-4}\), \(11.86\times\) worse),
+confirming that the tight tolerance enables the highest accuracy. The
+paper's contribution is to characterize the multi-factor sensitivity of
+PINN near movable singularities: representation, precision, tolerance,
+and seed all interact, and no single binary explanation is sufficient.
+
+\paragraph{Author Contributions.}
+Maryam Jalili contributed to methodology, formal analysis, software,
+validation, writing.
+
+\paragraph{Conflicts of Interest.}
+The author declares no conflicts of interest.
+
+\paragraph{Declaration of generative AI.}
+During the preparation of this work the author used DeepSeek and ChatGPT
+to (i) improve the language and readability of the manuscript and (ii)
+assist with debugging and documentation of the Python scripts in the
+repository. All AI-generated suggestions were reviewed, tested, and edited
+by the author. The author takes full responsibility for the content of
+the manuscript and for the verification of all mathematical derivations,
+numerical results, and conclusions.
+
+\paragraph{Data Availability.}
+All scripts and numerical data are available at
+\url{https://github.com/mrmlili/pinn-reciprocal-painleve}.
+
+\begin{thebibliography}{99}
+\bibitem[Abramov \& Yukhno(2012)]{Abramov2012}
+Abramov, A. A., \& Yukhno, L. F. (2012). Numerical solution of the Cauchy
+problem for the Painlev\'e I and II equations. \emph{Computational
+Mathematics and Mathematical Physics}, \emph{52}(3), 321--329.
+
+\bibitem[Cayuso et al.(2025)]{Cayuso2025}
+Cayuso, J., Herrero-Valea, M., \& Barausse, E. (2025). Deep learning
+solutions to singular ordinary differential equations.
+\emph{Physical Review D}, \emph{111}, 064082.
+
+\bibitem[Xu et al.(2025)]{FP64NeurIPS2025}
+Xu, C., Liu, D., Nassereldine, A., \& Xiong, J. (2025). {FP64} is all
+you need: Rethinking failure modes in physics-informed neural networks.
+In \emph{Advances in Neural Information Processing Systems} (Vol. 38).
+
+\bibitem[Clarkson(2003)]{Clarkson2003}
+Clarkson, P. A. (2003). {Painlev\'e} equations---Nonlinear special
+functions. \emph{Journal of Computational and Applied Mathematics},
+\emph{153}(1--2), 127--140.
+
+\bibitem[Conte \& Musette(2008)]{Conte2008}
+Conte, R., \& Musette, M. (2008). \emph{The {Painlev\'e} handbook}.
+Springer.
+
+\bibitem[Cuomo et al.(2022)]{Cuomo2022}
+Cuomo, S., Schiano Di Cola, V., Giampaolo, F., Rozza, G., Raissi, M.,
+\& Piccialli, F. (2022). Scientific machine learning through
+physics-informed neural networks. \emph{Journal of Scientific Computing},
+\emph{92}, 88.
+
+\bibitem[Deift \& Zhou(1995)]{Deift1995}
+Deift, P., \& Zhou, X. (1995). Asymptotics for the {Painlev\'e II}
+equation. \emph{Communications on Pure and Applied Mathematics},
+\emph{48}(3), 277--337.
+
+\bibitem[Fokas et al.(2006)]{Fokas2006}
+Fokas, A. S., Its, A. R., Kapaev, A. A., \& Novokshenov, V. Yu. (2006).
+\emph{{Painlev\'e} transcendents: The {Riemann--Hilbert} approach}.
+American Mathematical Society.
+
+\bibitem[Gromak et al.(2002)]{Gromak2002}
+Gromak, V. I., Laine, I., \& Shimomura, S. (2002). \emph{{Painlev\'e}
+differential equations in the complex plane}. de Gruyter.
+
+\bibitem[Ince(1956)]{Ince1956}
+Ince, E. L. (1956). \emph{Ordinary differential equations}. Dover.
+
+\bibitem[Karniadakis et al.(2021)]{Karniadakis2021}
+Karniadakis, G. E., Kevrekidis, I. G., Lu, L., Perdikaris, P., Wang, S.,
+\& Yang, L. (2021). Physics-informed machine learning. \emph{Nature
+Reviews Physics}, \emph{3}, 422--440.
+
+\bibitem[Kecker \& Filipuk(2022)]{Kecker2022}
+Kecker, T., \& Filipuk, G. (2022). Regularising transformations for
+complex differential equations with movable algebraic singularities.
+\emph{Mathematical Physics, Analysis and Geometry}, \emph{25}, Article 9.
+
+\bibitem[Krishnapriyan et al.(2021)]{Krishnapriyan2021}
+Krishnapriyan, A., Gholami, A., Zhe, S., Kirby, R., \& Mahoney, M. W.
+(2021). Characterizing possible failure modes in physics-informed neural
+networks. In \emph{Advances in Neural Information Processing Systems}
+(Vol. 34, pp. 26548--26560).
+
+\bibitem[Mishra \& Molinaro(2022)]{Mishra2022}
+Mishra, S., \& Molinaro, R. (2022). Estimates on the generalization
+error of physics-informed neural networks for approximating {PDEs}.
+\emph{IMA Journal of Numerical Analysis}, \emph{43}(1), 1--43.
+
+\bibitem[Raissi et al.(2019)]{Raissi2019}
+Raissi, M., Perdikaris, P., \& Karniadakis, G. E. (2019).
+Physics-informed neural networks: A deep learning framework for solving
+forward and inverse problems involving nonlinear partial differential
+equations. \emph{Journal of Computational Physics}, \emph{378}, 686--707.
+
+\bibitem[Wang et al.(2024)]{Wang2024Causal}
+Wang, S., Sankaran, S., \& Perdikaris, P. (2024). Respecting causality
+is all you need for training physics-informed neural networks.
+\emph{Computer Methods in Applied Mechanics and Engineering},
+\emph{421}, 116813.
+
+\bibitem[Wang et al.(2025)]{Wang2025Unstable}
+Wang, Y., et al. (2025). Discovery of Unstable Singularities.
+\emph{arXiv preprint arXiv:2509.14185}.
+\end{thebibliography}
+
+\end{document}
